@@ -4,6 +4,8 @@
 
 國語字音字形學習網站，題目擷取自使用者提供的競賽題庫 PDF。
 
+線上版：https://fangdongyzu.github.io/ziyinzixing/
+
 ## 啟動
 
 最簡單的方式：直接雙擊專案根目錄的 `index.html`，不需要啟動伺服器。
