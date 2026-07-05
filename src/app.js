@@ -221,8 +221,7 @@ function startQuiz({ mode, year = "all", level = "all", count = 20, ids }) {
     index: 0,
     correct: 0,
     wrong: 0,
-    answered: false,
-    result: null,
+    results: Array(selected.length).fill(null),
     startedAt: new Date().toISOString(),
     mode,
   };
@@ -328,6 +327,8 @@ function renderQuiz() {
   if (quiz.index >= quiz.items.length) return renderResult();
   const question = quiz.items[quiz.index];
   const isSound = question.m === "sound";
+  const result = quiz.results[quiz.index];
+  const answered = Boolean(result);
   const percent = Math.round((quiz.index / quiz.items.length) * 100);
   app.innerHTML = `
     <section class="quiz-shell">
@@ -362,21 +363,30 @@ function renderQuiz() {
               spellcheck="false"
               placeholder="${isSound ? "例如：tong2、ㄊㄨㄥˊ 或 tóng" : "輸入一個國字"}"
               maxlength="${isSound ? 16 : 4}"
-              ${quiz.answered ? "disabled" : ""}
+              value="${escapeHTML(result?.response || "")}"
+              ${answered ? "disabled" : ""}
             />
-            <button class="button primary" type="submit" ${quiz.answered ? "disabled" : ""}>確認答案</button>
+            <button class="button primary" type="submit" ${answered ? "disabled" : ""}>確認答案</button>
           </div>
           <p class="answer-hint">
             ${isSound ? "可用拼音數字、注音數字、注音聲調或拼音聲調。" : "請輸入正體字。"}
+            <span class="swipe-hint">右滑上一題・左滑下一題</span>
           </p>
         </form>
         <div id="feedback-area">
-          ${quiz.answered ? feedbackHTML(question, quiz.result) : ""}
+          ${answered ? feedbackHTML(question, result) : ""}
         </div>
         <div class="quiz-actions">
-          <button class="text-button" id="dont-know" ${quiz.answered ? "disabled" : ""}>我不會，顯示答案</button>
+          <div class="quiz-action-group">
+            ${
+              quiz.index > 0
+                ? '<button class="text-button" id="previous-question">← 上一題</button>'
+                : ""
+            }
+            <button class="text-button" id="dont-know" ${answered ? "disabled" : ""}>我不會，顯示答案</button>
+          </div>
           ${
-            quiz.answered
+            answered
               ? `<button class="button primary" id="next-question">${quiz.index + 1 === quiz.items.length ? "看結果" : "下一題"} →</button>`
               : "<span></span>"
           }
@@ -390,7 +400,7 @@ function renderQuiz() {
   });
   document.querySelector("#answer-form").addEventListener("submit", (event) => {
     event.preventDefault();
-    if (quiz.answered) return;
+    if (answered) return;
     const input = document.querySelector("#answer-input").value;
     if (!input.trim()) {
       document.querySelector("#answer-input").focus();
@@ -402,20 +412,27 @@ function renderQuiz() {
     gradeQuestion(correct, input.trim());
   });
   document.querySelector("#dont-know").addEventListener("click", () => {
-    if (!quiz.answered) gradeQuestion(false, "");
+    if (!answered) gradeQuestion(false, "");
   });
-  document.querySelector("#next-question")?.addEventListener("click", nextQuestion);
-  if (!quiz.answered) document.querySelector("#answer-input").focus();
+  document
+    .querySelector("#previous-question")
+    ?.addEventListener("click", previousQuestion);
+  document
+    .querySelector("#next-question")
+    ?.addEventListener("click", () => nextQuestion());
+  attachQuizSwipe(document.querySelector(".quiz-card"));
+  const touchFirst = window.matchMedia?.("(pointer: coarse)").matches;
+  if (!answered && !touchFirst) document.querySelector("#answer-input").focus();
 }
 
-function gradeQuestion(correct, response) {
+function gradeQuestion(correct, response, { shouldRender = true } = {}) {
+  if (quiz.results[quiz.index]) return;
   const question = quiz.items[quiz.index];
-  quiz.answered = true;
-  quiz.result = { correct, response };
+  quiz.results[quiz.index] = { correct, response };
   quiz.correct += correct ? 1 : 0;
   quiz.wrong += correct ? 0 : 1;
   recordAnswer(question, correct);
-  renderQuiz();
+  if (shouldRender) renderQuiz();
 }
 
 function feedbackHTML(question, result) {
@@ -439,12 +456,80 @@ function feedbackHTML(question, result) {
   `;
 }
 
-function nextQuestion() {
+function nextQuestion({ skipUnanswered = false } = {}) {
+  if (!quiz.results[quiz.index]) {
+    if (!skipUnanswered) return;
+    gradeQuestion(false, "", { shouldRender: false });
+  }
+  if (quiz.index + 1 >= quiz.items.length) {
+    renderResult();
+    return;
+  }
   quiz.index += 1;
-  quiz.answered = false;
-  quiz.result = null;
   renderQuiz();
   window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function previousQuestion() {
+  if (!quiz || quiz.index === 0) return;
+  quiz.index -= 1;
+  renderQuiz();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function attachQuizSwipe(card) {
+  if (!card) return;
+  let start = null;
+  card.addEventListener(
+    "touchstart",
+    (event) => {
+      if (
+        event.touches.length !== 1 ||
+        event.target.closest("input, button, select, textarea")
+      ) {
+        start = null;
+        return;
+      }
+      const touch = event.touches[0];
+      start = {
+        x: touch.clientX,
+        y: touch.clientY,
+        time: Date.now(),
+      };
+    },
+    { passive: true },
+  );
+  card.addEventListener(
+    "touchend",
+    (event) => {
+      if (!start || event.changedTouches.length !== 1) return;
+      const touch = event.changedTouches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      const elapsed = Date.now() - start.time;
+      start = null;
+      if (
+        elapsed > 900 ||
+        Math.abs(deltaX) < 55 ||
+        Math.abs(deltaX) < Math.abs(deltaY) * 1.25
+      ) {
+        return;
+      }
+      if (deltaX < 0) {
+        nextQuestion({ skipUnanswered: true });
+      } else {
+        previousQuestion();
+      }
+    },
+    { passive: true },
+  );
+  card.addEventListener(
+    "touchcancel",
+    () => {
+      start = null;
+    },
+    { passive: true },
+  );
 }
 
 function renderResult() {
@@ -722,7 +807,11 @@ document.querySelector("#delete-form").addEventListener("submit", (event) => {
 });
 
 window.addEventListener("keydown", (event) => {
-  if (view === "quiz" && quiz?.answered && event.key === "Enter") {
+  if (
+    view === "quiz" &&
+    quiz?.results?.[quiz.index] &&
+    event.key === "Enter"
+  ) {
     event.preventDefault();
     nextQuestion();
   }
